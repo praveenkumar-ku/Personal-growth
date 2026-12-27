@@ -1,0 +1,38 @@
+name: Build APK and backend
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -o PersonalGrowth.zip -d project
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - run: gradle -p project assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: {name: PersonalGrowth-apk, path: project/app/build/outputs/apk/debug/app-debug.apk}
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env: {MYSQL_ROOT_PASSWORD: testonly, MYSQL_DATABASE: pg}
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1 -ptestonly" --health-interval=5s --health-retries=30
+    env: {DB_URL: 'jdbc:mysql://127.0.0.1:3306/pg', DB_USER: root, DB_PASSWORD: testonly}
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -o PersonalGrowth.zip -d project
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - run: mvn -B -f project/backend/pom.xml package
+      - name: Test register and sync
+        run: |
+          java -jar project/backend/target/server.jar > server.log 2>&1 &
+          sleep 25
+          T=$(curl -sf -H 'Content-Type: application/json' -d '{"email":"a@b.com","password":"password123"}' localhost:8080/api/register | jq -r .token)
+          curl -sf -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d '[{"id":"1","module":0,"day":"2027-01-01","title":"Test","status":"Completed","amount":10,"updated":5,"deleted":0}]' localhost:8080/api/sync | grep Test
+      - if: failure()
+        run: cat server.log || true
